@@ -1,22 +1,61 @@
 import { getShortAddress } from '@pkcprotocol/pkc-js';
+import PQueue from 'p-queue';
 import type { BotConfig, CommunityInfo } from './types.js';
+
+const directoriesUrl = 'https://raw.githubusercontent.com/bitsocialnet/lists/master/5chan-directories';
+// Match the static tie-break in 5chan's directory-list-utils and known-5chan-developers.json.
+const developerOwners = new Set(['estebanabaroa.bso', 'rinse12.bso', 'bitsocialist.bso', 'plebeius.bso']);
+
+interface Board {
+  address: string;
+  publicKey?: string;
+  owner?: string;
+  score?: number;
+  addedAt?: number;
+  nsfw?: boolean;
+  features?: { safeForWork?: boolean; nsfw?: boolean };
+}
+
+function rankBoards(a: Board, b: Board) {
+  return (
+    (b.score ?? 0) - (a.score ?? 0) ||
+    Number(developerOwners.has(b.owner ?? '')) - Number(developerOwners.has(a.owner ?? '')) ||
+    (a.addedAt ?? Number.MAX_SAFE_INTEGER) - (b.addedAt ?? Number.MAX_SAFE_INTEGER) ||
+    a.address.localeCompare(b.address)
+  );
+}
 
 const fiveChanFeed: BotConfig = {
   name: '5chan-feed',
   clientName: '5chan',
   clientBaseUrl: 'https://5chan.app',
-  listUrl: 'https://raw.githubusercontent.com/bitsocialnet/lists/master/5chan-directories.json',
+  listUrl: `${directoriesUrl}/5chan-directories-defaults.json`,
 
-  parseCommunities(data: any): CommunityInfo[] {
-    if (!data?.directories || !Array.isArray(data.directories)) {
-      return [];
-    }
-    return data.directories.map((d: any) => ({
-      address: d.communityAddress,
-      title: d.title,
-      directoryCode: d.directoryCode,
-      safeForWork: d.features?.safeForWork ?? true,
-    }));
+  async parseCommunities(data, loadList) {
+    const directories = data?.directories;
+    if (!directories || typeof directories !== 'object' || Array.isArray(directories)) return [];
+    const queue = new PQueue({ concurrency: 5 });
+    const boards = await Promise.all(
+      Object.keys(directories).map((code) =>
+        queue.add(async (): Promise<CommunityInfo | undefined> => {
+          const directory = directories[code];
+          if (!/^[a-z0-9]+$/.test(code) || code === 'trash' || directory?.features?.safeForWork !== true) return;
+          if (directory.directoryCode !== undefined && directory.directoryCode !== code) return;
+          const list = await loadList(`${directoriesUrl}/5chan-${code}-directory.json`);
+          if (!Array.isArray(list?.boards) || (list.directoryCode !== undefined && list.directoryCode !== code)) return;
+          const winner: Board | undefined = list.boards.filter((board: Board) => typeof board?.address === 'string' && board.address.trim()).sort(rankBoards)[0];
+          if (!winner || winner.nsfw || winner.features?.nsfw || winner.features?.safeForWork === false) return;
+          return {
+            address: winner.address,
+            publicKey: typeof winner.publicKey === 'string' ? winner.publicKey : undefined,
+            title: directory.title,
+            directoryCode: code,
+            safeForWork: true,
+          };
+        }),
+      ),
+    );
+    return boards.filter((board): board is CommunityInfo => !!board);
   },
 
   getPostUrl(community: CommunityInfo, cid: string): string {

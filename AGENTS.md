@@ -64,8 +64,8 @@ docs/
 
 Each bot is defined by a `BotConfig` in `src/bot-configs.ts`. A config specifies:
 
-- **listUrl** — where to fetch the community list (e.g. `5chan-directories.json`)
-- **parseCommunities** — how to parse communities from that list
+- **listUrl** — where to fetch the community list (e.g. `5chan-directories/5chan-directories-defaults.json`)
+- **parseCommunities** — how to parse communities from that list, optionally loading per-directory files
 - **getPostUrl** — how to build a link back to the client for a given post
 - **getPostButtons** — what inline buttons to show on Telegram messages
 - **getCommunityLabel** — how to display a community name in logs/messages

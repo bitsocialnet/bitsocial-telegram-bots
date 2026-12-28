@@ -6,7 +6,7 @@ Telegram feed bots for [Bitsocial](https://github.com/bitsocialnet) clients. Eac
 
 ### 5chan Feed
 
-Monitors all [5chan](https://github.com/bitsocialnet/5chan) directories (boards) from [`5chan-directories.json`](https://github.com/bitsocialnet/lists/blob/master/5chan-directories.json) and posts new content to Telegram. Each post includes buttons to view it on 5chan and Seedit.
+Monitors the highest-ranked listed board in each [5chan directory](https://github.com/bitsocialnet/lists/tree/master/5chan-directories) marked safe for work. Each post links back to its thread on 5chan.
 
 ### Seedit Feed *(planned)*
 
@@ -61,8 +61,8 @@ Will monitor [Seedit](https://github.com/bitsocialnet/seedit) communities and po
 
 ## How It Works
 
-1. The bot fetches the community list for the configured client (e.g. `5chan-directories.json` for 5chan)
-2. It cycles through each community, checking for new posts via Plebbit
+1. The bot reads the client's community list. For 5chan it checks the directory defaults each cycle and caches each successful board list for five minutes.
+2. It checks each community for new posts via PKC and skips communities marked unsafe for work
 3. New posts are formatted and sent to the configured Telegram destinations with inline buttons linking back to the client
 4. Processed post CIDs are tracked in `history.json` to avoid duplicates
 5. Cycles repeat every 30 seconds

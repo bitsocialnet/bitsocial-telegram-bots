@@ -146,7 +146,7 @@ async function scrollPosts(community: CommunityInfo, tgBotInstance: Telegraf<Sce
 
     try {
       if (communityInstance.posts?.pageCids?.new) {
-        const newPage = await communityInstance.posts.getPage(communityInstance.posts.pageCids.new);
+        const newPage = await communityInstance.posts.getPage({ cid: communityInstance.posts.pageCids.new });
         posts = newPage.comments || [];
         if (posts.length > 10) {
           log.info(`Loaded ${posts.length} posts from 'new' page for ${config.getCommunityLabel(community)}`);
@@ -340,22 +340,45 @@ export function _getProcessedCids(): Set<string> {
 
 export function _resetState(): void {
   processedCids = new Set();
+  listCache.clear();
   isShuttingDown = false;
+}
+
+// Refresh the top-level safety flags on every cycle, but avoid dozens of repeat requests for the board lists.
+const listCache = new Map<string, { expiresAt: number; data: unknown }>();
+
+async function fetchList(url: string) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status}`);
+  return response.json();
+}
+
+async function loadBoardList(url: string) {
+  const cached = listCache.get(url);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  try {
+    const data = await fetchList(url);
+    listCache.set(url, { data, expiresAt: Date.now() + 5 * 60_000 });
+    return data;
+  } catch (error) {
+    log.warn(`Skipping unavailable board list ${url}:`, error instanceof Error ? error.message : String(error));
+    return undefined;
+  }
 }
 
 export async function fetchCommunities(config: BotConfig): Promise<CommunityInfo[]> {
   try {
-    const response = await fetch(config.listUrl);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch community list: ${response.status}`);
+    for (const [url, cached] of listCache) {
+      if (cached.expiresAt <= Date.now()) listCache.delete(url);
     }
-    const data: any = await response.json();
-    let communities = config.parseCommunities(data);
+    const data = await fetchList(config.listUrl);
+    let communities = await config.parseCommunities(data, loadBoardList);
 
     if (config.filterNsfw) {
       communities = communities.filter((c) => c.safeForWork !== false);
     }
 
+    if (!communities.length) log.warn(`No eligible communities in ${config.listUrl}`);
     return communities;
   } catch (error) {
     log.error('Error fetching communities:', error instanceof Error ? error.message : String(error));
@@ -423,13 +446,18 @@ export async function startFeedBot(tgBotInstance: Telegraf<Scenes.WizardContext>
             if (isShuttingDown) return { postsFound: 0 };
 
             const communityInstance: any = await Promise.race([
-              pkc.getCommunity({ address: community.address }),
+              pkc.getCommunity(
+                community.publicKey && community.address.endsWith('.bso') ? { name: community.address, publicKey: community.publicKey } : { address: community.address },
+              ),
               new Promise((_, reject) => {
                 setTimeout(() => reject(new Error('Operation timed out after 5 minutes')), 5 * 60 * 1000);
               }),
             ]);
 
             if (isShuttingDown) return { postsFound: 0 };
+
+            if (config.filterNsfw && (communityInstance.features?.safeForWork === false || communityInstance.features?.nsfw || communityInstance.nsfw))
+              return { postsFound: 0 };
 
             if (communityInstance.address) {
               const postsBefore = processedCids.size;

@@ -10,7 +10,7 @@ When adding a Telegram feed bot for a new Bitsocial client (e.g. Seedit).
 
 Each client's community list lives in `bitsocialnet/lists` on GitHub. Examples:
 
-- 5chan: `5chan-directories.json`
+- 5chan: `5chan-directories/5chan-directories-defaults.json` and individual `5chan-directories/5chan-<code>-directory.json` files
 - Seedit: (needs to be created, e.g. `seedit-communities.json`)
 
 The raw URL format is:

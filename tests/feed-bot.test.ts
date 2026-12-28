@@ -325,8 +325,8 @@ describe('sendMediaToChat', () => {
 describe('fetchCommunities', () => {
   test('fetches and parses communities successfully', async () => {
     const communities: CommunityInfo[] = [
-      { address: 'a.eth', title: 'A' },
-      { address: 'b.eth', title: 'B' },
+      { address: 'a.bso', title: 'A' },
+      { address: 'b.bso', title: 'B' },
     ];
     mockFetch.mockResolvedValue({
       ok: true,
@@ -338,7 +338,47 @@ describe('fetchCommunities', () => {
 
     const result = await fetchCommunities(config);
     expect(result).toEqual(communities);
-    expect(mockFetch).toHaveBeenCalledWith(config.listUrl);
+    expect(mockFetch).toHaveBeenCalledWith(config.listUrl, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
+  test('one unavailable board list is retried and other lists are cached between cycles', async () => {
+    const { getBotConfig } = await import('../src/bot-configs.js');
+    const config = getBotConfig('5chan-feed');
+    const safe = { features: { safeForWork: true } };
+    let failures = 1;
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith('-defaults.json')) return { ok: true, json: async () => ({ directories: { a: safe, g: safe } }) };
+      if (url.endsWith('-a-directory.json') && failures-- > 0) throw new Error('offline');
+      return { ok: true, json: async () => ({ boards: [{ address: url.endsWith('-a-directory.json') ? 'a.bso' : 'g.bso' }] }) };
+    });
+    expect(await fetchCommunities(config)).toMatchObject([{ address: 'g.bso' }]);
+    expect(await fetchCommunities(config)).toMatchObject([{ address: 'a.bso' }, { address: 'g.bso' }]);
+    const urls = mockFetch.mock.calls.map(([url]) => url);
+    expect(urls.filter((url) => url.endsWith('-g-directory.json'))).toHaveLength(1);
+    expect(urls.filter((url) => url.endsWith('-defaults.json'))).toHaveLength(2);
+  });
+
+  test('refreshes default safety before cache expiry and reloads board winners after five minutes', async () => {
+    const { getBotConfig } = await import('../src/bot-configs.js');
+    const config = getBotConfig('5chan-feed');
+    let safeForWork = true;
+    let winner = 'a.bso';
+    mockFetch.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => (url.endsWith('-defaults.json') ? { directories: { g: { features: { safeForWork } } } } : { boards: [{ address: winner }] }),
+    }));
+    vi.useFakeTimers();
+    try {
+      expect(await fetchCommunities(config)).toMatchObject([{ address: 'a.bso' }]);
+      safeForWork = false;
+      expect(await fetchCommunities(config)).toEqual([]);
+      safeForWork = true;
+      winner = 'b.bso';
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(await fetchCommunities(config)).toMatchObject([{ address: 'b.bso' }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('returns empty array on network error', async () => {
@@ -356,7 +396,7 @@ describe('fetchCommunities', () => {
   });
 
   test('filters NSFW communities when filterNsfw is true', async () => {
-    const communities: CommunityInfo[] = [{ address: 'safe.eth', safeForWork: true }, { address: 'nsfw.eth', safeForWork: false }, { address: 'unknown.eth' }];
+    const communities: CommunityInfo[] = [{ address: 'safe.bso', safeForWork: true }, { address: 'nsfw.bso', safeForWork: false }, { address: 'unknown.bso' }];
     mockFetch.mockResolvedValue({
       ok: true,
       json: async () => ({ communities }),
@@ -367,13 +407,13 @@ describe('fetchCommunities', () => {
 
     const result = await fetchCommunities(config);
     expect(result).toHaveLength(2);
-    expect(result.map((c) => c.address)).toEqual(['safe.eth', 'unknown.eth']);
+    expect(result.map((c) => c.address)).toEqual(['safe.bso', 'unknown.bso']);
   });
 
   test('does not filter when filterNsfw is false', async () => {
     const communities: CommunityInfo[] = [
-      { address: 'safe.eth', safeForWork: true },
-      { address: 'nsfw.eth', safeForWork: false },
+      { address: 'safe.bso', safeForWork: true },
+      { address: 'nsfw.bso', safeForWork: false },
     ];
     mockFetch.mockResolvedValue({
       ok: true,
@@ -427,7 +467,7 @@ describe('_resetState', () => {
 describe('startFeedBot cycles', () => {
   const CHAT = '-100111';
   const GROUP = '-100222';
-  const community: CommunityInfo = { address: 'board.eth' };
+  const community: CommunityInfo = { address: 'board.bso' };
 
   function makePost(cid: string, overrides: Record<string, any> = {}) {
     return { cid, title: `Title ${cid}`, content: 'Body', timestamp: Math.floor(Date.now() / 1000), author: { address: '12D3KooWAuthor' }, ...overrides };
@@ -453,12 +493,12 @@ describe('startFeedBot cycles', () => {
   }
 
   // Lets startFeedBot run `cycles` full cycles; the next cycle sees the shutdown flag right after fetching the list.
-  function serveCycles(cycles: number) {
+  function serveCycles(cycles: number, communities: CommunityInfo[] = [community]) {
     let fetches = 0;
     mockFetch.mockImplementation(async () => {
       fetches += 1;
       if (fetches > cycles) setShuttingDown(true);
-      return { ok: true, json: async () => ({ communities: [community] }) };
+      return { ok: true, json: async () => ({ communities }) };
     });
   }
 
@@ -489,6 +529,35 @@ describe('startFeedBot cycles', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  test('requests the new page with an object and uses the pinned board key when available', async () => {
+    const getPage = vi.fn().mockResolvedValue({ comments: [makePost('QmPagePost')] });
+    mockPkc.getCommunity.mockResolvedValue({ address: 'board.bso', posts: { pageCids: { new: 'QmPage' }, getPage } });
+    const bot = makeMockBot();
+    serveCycles(1, [{ address: 'board.bso', publicKey: 'publicKey' }]);
+    const run = startFeedBot(bot, makeMockConfig());
+    await vi.advanceTimersByTimeAsync(70_000);
+    await run;
+    expect(mockPkc.getCommunity).toHaveBeenCalledWith({ name: 'board.bso', publicKey: 'publicKey' });
+    expect(getPage).toHaveBeenCalledWith({ cid: 'QmPage' });
+    expect(sendsTo(bot, CHAT)).toBe(1);
+    expect(mockPkc.getComment).not.toHaveBeenCalled();
+  });
+
+  test('skips live communities that became unsafe after the directory snapshot', async () => {
+    mockPkc.getCommunity.mockResolvedValue({
+      address: community.address,
+      features: { safeForWork: false },
+      posts: { pages: { hot: { comments: [makePost('QmNew')] } } },
+    });
+    const bot = makeMockBot();
+    serveCycles(1);
+    const run = startFeedBot(bot, makeMockConfig({ filterNsfw: true }));
+    await vi.advanceTimersByTimeAsync(40_000);
+    await run;
+    expect(mockPkc.createComment).not.toHaveBeenCalled();
+    expect(bot.telegram.sendMessage).not.toHaveBeenCalled();
   });
 
   test('does not resend a post when saving history.json fails', async () => {
@@ -606,7 +675,7 @@ describe('startFeedBot cycles', () => {
 
   // Two communities in one batch: QmPost1's send is held in flight and QmPost2's send waits behind it in the queue.
   function holdFirstSendWithAnotherQueued(bot: any) {
-    const other: CommunityInfo = { address: 'other.eth' };
+    const other: CommunityInfo = { address: 'other.bso' };
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ communities: [community, other] }) });
     mockPkc.getCommunity.mockImplementation(async ({ address }: { address: string }) => ({
       address,
