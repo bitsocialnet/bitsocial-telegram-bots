@@ -345,7 +345,7 @@ export function _resetState(): void {
 }
 
 // Refresh the top-level safety flags on every cycle, but avoid dozens of repeat requests for the board lists.
-const listCache = new Map<string, { expiresAt: number; data: unknown }>();
+let listCache = new Map<string, { expiresAt: number; data: unknown }>();
 
 async function fetchList(url: string) {
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
@@ -353,26 +353,26 @@ async function fetchList(url: string) {
   return response.json();
 }
 
-async function loadBoardList(url: string) {
-  const cached = listCache.get(url);
-  if (cached && cached.expiresAt > Date.now()) return cached.data;
-  try {
-    const data = await fetchList(url);
-    listCache.set(url, { data, expiresAt: Date.now() + 5 * 60_000 });
-    return data;
-  } catch (error) {
-    log.warn(`Skipping unavailable board list ${url}:`, error instanceof Error ? error.message : String(error));
-    return undefined;
-  }
-}
-
 export async function fetchCommunities(config: BotConfig): Promise<CommunityInfo[]> {
-  try {
-    for (const [url, cached] of listCache) {
-      if (cached.expiresAt <= Date.now()) listCache.delete(url);
+  // Only keep lists accepted in this cycle. If a directory was removed or disabled, reopening
+  // it must fetch the new winner even if the previous cache entry would still be fresh.
+  const nextCache: typeof listCache = new Map();
+  async function loadBoardList<T>(url: string, parse: (data: unknown) => T | undefined) {
+    try {
+      const cached = listCache.get(url);
+      const entry = cached && cached.expiresAt > Date.now() ? cached : { data: await fetchList(url), expiresAt: Date.now() + 5 * 60_000 };
+      const parsed = parse(entry.data);
+      if (parsed !== undefined) nextCache.set(url, entry);
+      return parsed;
+    } catch (error) {
+      log.warn(`Skipping unavailable board list ${url}:`, error instanceof Error ? error.message : String(error));
+      return undefined;
     }
+  }
+  try {
     const data = await fetchList(config.listUrl);
     let communities = await config.parseCommunities(data, loadBoardList);
+    listCache = nextCache;
 
     if (config.filterNsfw) {
       communities = communities.filter((c) => c.safeForWork !== false);
@@ -381,6 +381,7 @@ export async function fetchCommunities(config: BotConfig): Promise<CommunityInfo
     if (!communities.length) log.warn(`No eligible communities in ${config.listUrl}`);
     return communities;
   } catch (error) {
+    listCache.clear();
     log.error('Error fetching communities:', error instanceof Error ? error.message : String(error));
     return [];
   }

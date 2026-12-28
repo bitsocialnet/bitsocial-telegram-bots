@@ -25,6 +25,25 @@ function rankBoards(a: Board, b: Board) {
   );
 }
 
+function selectBoard(data: unknown, code: string): Board | undefined {
+  if (!data || typeof data !== 'object' || !('boards' in data) || !Array.isArray(data.boards)) return;
+  if ('directoryCode' in data && data.directoryCode !== code) return;
+  // An unrankable candidate makes the winner ambiguous. Skip only this directory and retry next cycle.
+  const valid = data.boards.every(
+    (board: Board) =>
+      typeof board?.address === 'string' &&
+      board.address.trim() &&
+      (board.score === undefined || Number.isFinite(board.score)) &&
+      (board.addedAt === undefined || Number.isFinite(board.addedAt)) &&
+      (board.publicKey === undefined || typeof board.publicKey === 'string') &&
+      (board.owner === undefined || typeof board.owner === 'string'),
+  );
+  if (!valid) return;
+  const winner: Board | undefined = [...data.boards].sort(rankBoards)[0];
+  if (!winner || winner.nsfw || winner.features?.nsfw || winner.features?.safeForWork === false) return;
+  return winner;
+}
+
 const fiveChanFeed: BotConfig = {
   name: '5chan-feed',
   clientName: '5chan',
@@ -41,13 +60,11 @@ const fiveChanFeed: BotConfig = {
           const directory = directories[code];
           if (!/^[a-z0-9]+$/.test(code) || code === 'trash' || directory?.features?.safeForWork !== true) return;
           if (directory.directoryCode !== undefined && directory.directoryCode !== code) return;
-          const list = await loadList(`${directoriesUrl}/5chan-${code}-directory.json`);
-          if (!Array.isArray(list?.boards) || (list.directoryCode !== undefined && list.directoryCode !== code)) return;
-          const winner: Board | undefined = list.boards.filter((board: Board) => typeof board?.address === 'string' && board.address.trim()).sort(rankBoards)[0];
-          if (!winner || winner.nsfw || winner.features?.nsfw || winner.features?.safeForWork === false) return;
+          const winner = await loadList(`${directoriesUrl}/5chan-${code}-directory.json`, (data) => selectBoard(data, code));
+          if (!winner) return;
           return {
             address: winner.address,
-            publicKey: typeof winner.publicKey === 'string' ? winner.publicKey : undefined,
+            publicKey: winner.publicKey,
             title: directory.title,
             directoryCode: code,
             safeForWork: true,

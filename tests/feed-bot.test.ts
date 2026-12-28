@@ -374,11 +374,40 @@ describe('fetchCommunities', () => {
       expect(await fetchCommunities(config)).toEqual([]);
       safeForWork = true;
       winner = 'b.bso';
-      await vi.advanceTimersByTimeAsync(300_000);
       expect(await fetchCommunities(config)).toMatchObject([{ address: 'b.bso' }]);
+      winner = 'c.bso';
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(await fetchCommunities(config)).toMatchObject([{ address: 'c.bso' }]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test.each([
+    {},
+    {
+      boards: [
+        { address: 'bad.bso', score: { toString: null } },
+        { address: 'second.bso', score: 1 },
+      ],
+    },
+    { boards: [{ address: 'bad.bso', addedAt: '2026-01-02' }, { address: 'second.bso' }] },
+    { directoryCode: 'wrong', boards: [{ address: 'bad.bso' }] },
+  ])('retries an invalid response next cycle without dropping healthy directories %j', async (invalid) => {
+    const { getBotConfig } = await import('../src/bot-configs.js');
+    const config = getBotConfig('5chan-feed');
+    const safe = { features: { safeForWork: true } };
+    let response: unknown = invalid;
+    mockFetch.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => {
+        if (url.endsWith('-defaults.json')) return { directories: { a: safe, g: safe } };
+        return url.endsWith('-a-directory.json') ? response : { boards: [{ address: 'g.bso' }] };
+      },
+    }));
+    expect(await fetchCommunities(config)).toMatchObject([{ address: 'g.bso' }]);
+    response = { boards: [{ address: 'a.bso' }] };
+    expect(await fetchCommunities(config)).toMatchObject([{ address: 'a.bso' }, { address: 'g.bso' }]);
   });
 
   test('returns empty array on network error', async () => {

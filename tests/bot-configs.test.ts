@@ -5,7 +5,7 @@ vi.mock('@pkcprotocol/pkc-js', () => ({
 }));
 
 import { botConfigs, getBotConfig } from '../src/bot-configs.js';
-import type { CommunityInfo } from '../src/types.js';
+import type { CommunityInfo, LoadList } from '../src/types.js';
 
 const fiveChanConfig = botConfigs['5chan-feed'];
 
@@ -42,6 +42,10 @@ describe('5chan-feed config', () => {
   });
 
   describe('parseCommunities', () => {
+    const loader =
+      (fetchJson: (url: string) => Promise<unknown>): LoadList =>
+      async (url, parse) =>
+        parse(await fetchJson(url));
     const safe = { features: { safeForWork: true } };
     const defaults = { directories: { g: { title: 'Technology', ...safe } } };
 
@@ -52,7 +56,7 @@ describe('5chan-feed config', () => {
           { address: 'tech.bso', publicKey: 'key', score: 2 },
         ],
       });
-      const result = await fiveChanConfig.parseCommunities(defaults, load);
+      const result = await fiveChanConfig.parseCommunities(defaults, loader(load));
       expect(load).toHaveBeenCalledWith('https://raw.githubusercontent.com/bitsocialnet/lists/master/5chan-directories/5chan-g-directory.json');
       expect(result).toEqual([{ address: 'tech.bso', publicKey: 'key', title: 'Technology', directoryCode: 'g', safeForWork: true }]);
     });
@@ -66,13 +70,13 @@ describe('5chan-feed config', () => {
           { address: 'a.bso', owner: 'estebanabaroa.bso', addedAt: 2 },
         ],
       });
-      expect(await fiveChanConfig.parseCommunities(defaults, load)).toMatchObject([{ address: 'a.bso' }]);
+      expect(await fiveChanConfig.parseCommunities(defaults, loader(load))).toMatchObject([{ address: 'a.bso' }]);
     });
 
     test('skips unsafe, unclassified, invalid and special directory codes without requesting them', async () => {
       const load = vi.fn();
       const directories = { b: { features: { safeForWork: false } }, noFlag: {}, trash: safe, '../x': safe, a: { ...safe, directoryCode: 'b' } };
-      expect(await fiveChanConfig.parseCommunities({ directories }, load)).toEqual([]);
+      expect(await fiveChanConfig.parseCommunities({ directories }, loader(load))).toEqual([]);
       expect(load).not.toHaveBeenCalled();
     });
 
@@ -86,12 +90,12 @@ describe('5chan-feed config', () => {
         .mockResolvedValueOnce({ boards: [{ address: 'adult.bso', nsfw: true }] })
         .mockResolvedValueOnce({ boards: [{ address: 'adult.bso', features: { safeForWork: false } }] })
         .mockResolvedValueOnce({ boards: [{ address: 'tech.bso' }] });
-      expect(await fiveChanConfig.parseCommunities({ directories }, load)).toMatchObject([{ address: 'tech.bso', directoryCode: 'g' }]);
+      expect(await fiveChanConfig.parseCommunities({ directories }, loader(load))).toMatchObject([{ address: 'tech.bso', directoryCode: 'g' }]);
     });
 
     test.each([null, undefined, {}, { directories: [] }, { directories: 'invalid' }])('ignores malformed defaults %j', async (data) => {
       const load = vi.fn();
-      expect(await fiveChanConfig.parseCommunities(data, load)).toEqual([]);
+      expect(await fiveChanConfig.parseCommunities(data, loader(load))).toEqual([]);
       expect(load).not.toHaveBeenCalled();
     });
   });
