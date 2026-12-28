@@ -5,7 +5,8 @@ import fetch from 'node-fetch';
 import PQueue from 'p-queue';
 import { getShortAddress } from '@pkcprotocol/pkc-js';
 import type { BotConfig, CommunityInfo } from './types.js';
-import { getMediaTypeFromUrl, isTwitterVideoUrl, escapeHtml, truncatePost } from './utils.js';
+import { getMediaTypeFromUrl, isTwitterVideoUrl, escapeHtml, isImgurUrl } from './utils.js';
+import { formatCaption } from './caption.js';
 
 const queue = new PQueue({ concurrency: 1 });
 const historyCidsFile = 'history.json';
@@ -29,6 +30,10 @@ export async function waitForPendingSends(timeoutMs: number): Promise<void> {
   clearTimeout(timer);
 }
 
+function previewOptions(caption: string, spoiler = false) {
+  return spoiler || /<tg-spoiler>|\bimgur\.com\b/i.test(caption) ? { link_preview_options: { is_disabled: true } } : {};
+}
+
 export async function sendMediaToChat(
   tgBotInstance: Telegraf<Scenes.WizardContext>,
   chatId: string,
@@ -38,6 +43,16 @@ export async function sendMediaToChat(
   hasSpoiler: boolean,
   mediaType: 'image' | 'video' | 'audio' | 'animation' | 'embeddable' | null,
 ): Promise<void> {
+  const link = escapeHtml(url);
+  const options = { parse_mode: 'HTML' as const, reply_markup: replyMarkup, ...previewOptions(caption, hasSpoiler) };
+  // Avoid Telegram's region-dependent Imgur preview and leave the original link available.
+  if (isImgurUrl(url)) {
+    await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 ${hasSpoiler ? `<tg-spoiler>${link}</tg-spoiler>` : link}`, {
+      ...options,
+      link_preview_options: { is_disabled: true },
+    });
+    return;
+  }
   try {
     switch (mediaType) {
       case 'image':
@@ -60,10 +75,7 @@ export async function sendMediaToChat(
         } catch (videoError) {
           if (isTwitterVideoUrl(url)) {
             try {
-              await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🎥 <i>Video attachment (click to view):</i> ${url}`, {
-                parse_mode: 'HTML',
-                reply_markup: replyMarkup,
-              });
+              await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🎥 <i>Video attachment (click to view):</i> ${link}`, options);
               return;
             } catch {
               // fall through to rethrow
@@ -100,17 +112,11 @@ export async function sendMediaToChat(
               reply_markup: replyMarkup,
             });
           } catch {
-            await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 <tg-spoiler>${url}</tg-spoiler>`, {
-              parse_mode: 'HTML',
-              reply_markup: replyMarkup,
-            });
+            await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 <tg-spoiler>${link}</tg-spoiler>`, options);
           }
         } else {
           try {
-            await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 ${url}`, {
-              parse_mode: 'HTML',
-              reply_markup: replyMarkup,
-            });
+            await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 ${link}`, options);
           } catch {
             await tgBotInstance.telegram.sendPhoto(chatId, url, {
               parse_mode: 'HTML',
@@ -123,19 +129,13 @@ export async function sendMediaToChat(
         break;
 
       default:
-        await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 ${url}`, {
-          parse_mode: 'HTML',
-          reply_markup: replyMarkup,
-        });
+        await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n🔗 ${link}`, options);
         break;
     }
   } catch (error) {
     const mediaEmoji = mediaType === 'video' ? '🎥' : mediaType === 'image' ? '🖼️' : mediaType === 'audio' ? '🎵' : mediaType === 'animation' ? '🎞️' : '🔗';
 
-    await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n${mediaEmoji} ${url}`, {
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup,
-    });
+    await tgBotInstance.telegram.sendMessage(chatId, `${caption}\n\n${mediaEmoji} ${link}`, options);
   }
 }
 
@@ -213,13 +213,9 @@ async function scrollPosts(community: CommunityInfo, tgBotInstance: Telegraf<Sce
         }
         await comment.stop();
 
-        let title = escapeHtml(newPost.title || '');
-        let content = escapeHtml(newPost.content || '');
-        ({ title, content } = truncatePost(title, content, 900));
-
+        const title = newPost.title || '';
         const communityLabel = config.getCommunityLabel(community);
-        const spoilerTag = newPost.spoiler ? '[SPOILER]' : newPost.nsfw ? '[NSFW]' : '';
-        const captionMessage = `<b>${title ? title + ' ' : ''}${spoilerTag}</b>\n${content}\n\nPosted on <b>${communityLabel}</b> by ${getShortAddress({ name: newPost.author.address })}`;
+        const captionMessage = formatCaption(newPost, communityLabel, getShortAddress({ name: newPost.author.address }));
 
         const buttons = config.getPostButtons(community, newPost.cid);
         const replyMarkup = {
@@ -256,6 +252,7 @@ async function scrollPosts(community: CommunityInfo, tgBotInstance: Telegraf<Sce
             const sendPromises = chatIds.map((chatId) =>
               tgBotInstance.telegram
                 .sendMessage(chatId, captionMessage, {
+                  ...previewOptions(captionMessage, newPost.spoiler || newPost.nsfw),
                   parse_mode: 'HTML',
                   reply_markup: replyMarkup,
                 })

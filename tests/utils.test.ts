@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { getMediaTypeFromUrl, isTwitterVideoUrl, isEmbeddablePlatform, escapeHtml, truncatePost } from '../src/utils.js';
+import { getMediaTypeFromUrl, isTwitterVideoUrl, isEmbeddablePlatform, escapeHtml, clipText } from '../src/utils.js';
 
 describe('getMediaTypeFromUrl', () => {
   describe('image extensions', () => {
@@ -158,12 +158,8 @@ describe('escapeHtml', () => {
     expect(escapeHtml('a > b')).toBe('a &gt; b');
   });
 
-  test('converts spoiler tags to ||...|| before escaping', () => {
-    expect(escapeHtml('<spoiler>secret</spoiler>')).toBe('||secret||');
-  });
-
-  test('handles mixed content with spoilers and HTML entities', () => {
-    expect(escapeHtml('Check <spoiler>this & that</spoiler> out!')).toBe('Check ||this &amp; that|| out!');
+  test('escapes user tags literally outside Markdown', () => {
+    expect(escapeHtml('<spoiler>secret</spoiler>')).toBe('&lt;spoiler&gt;secret&lt;/spoiler&gt;');
   });
 
   test('handles empty string', () => {
@@ -177,62 +173,21 @@ describe('escapeHtml', () => {
   test('handles multiple special characters in sequence', () => {
     expect(escapeHtml('<>&')).toBe('&lt;&gt;&amp;');
   });
-
-  test('handles multiple spoiler tags', () => {
-    expect(escapeHtml('<spoiler>a</spoiler> and <spoiler>b</spoiler>')).toBe('||a|| and ||b||');
-  });
 });
 
-describe('truncatePost', () => {
-  test('returns unchanged when total length is within limit', () => {
-    expect(truncatePost('title', 'content', 100)).toEqual({
-      title: 'title',
-      content: 'content',
-    });
+describe('clipText', () => {
+  test('preserves empty strings and text within the limit', () => {
+    expect(clipText('', 5)).toBe('');
+    expect(clipText('title', 5)).toBe('title');
   });
 
-  test('returns unchanged when total length equals limit exactly', () => {
-    expect(truncatePost('abc', 'de', 5)).toEqual({
-      title: 'abc',
-      content: 'de',
-    });
+  test('fits the marker in the character budget', () => {
+    expect(clipText('too long', 4)).toBe('too…');
+    expect(clipText('abc', 1)).toBe('…');
+    expect(clipText('abc', 0)).toBe('');
   });
 
-  test('truncates content when total exceeds limit', () => {
-    const result = truncatePost('title', 'this is a very long content string', 20);
-    expect(result.title).toBe('title');
-    expect(result.content).toMatch(/\.\.\.$/);
-    expect(result.title.length + result.content.length).toBeLessThanOrEqual(20);
-  });
-
-  test('truncates both title and content when title alone exceeds limit', () => {
-    const result = truncatePost('a very long title that exceeds the limit', 'some content', 10);
-    expect(result.title).toMatch(/\.\.\.$/);
-    expect(result.title.length).toBe(10);
-    expect(result.content).toMatch(/\.\.\.$/);
-  });
-
-  test('handles empty title', () => {
-    expect(truncatePost('', 'content', 100)).toEqual({
-      title: '',
-      content: 'content',
-    });
-  });
-
-  test('handles empty content', () => {
-    expect(truncatePost('title', '', 100)).toEqual({
-      title: 'title',
-      content: '',
-    });
-  });
-
-  test('handles both empty', () => {
-    expect(truncatePost('', '', 100)).toEqual({ title: '', content: '' });
-  });
-
-  test('content truncation preserves title intact', () => {
-    const result = truncatePost('My Title', 'A'.repeat(1000), 20);
-    expect(result.title).toBe('My Title');
-    expect(result.content.endsWith('...')).toBe(true);
+  test('does not split an emoji before the marker', () => {
+    expect(clipText('a😀b', 3)).toBe('a…');
   });
 });

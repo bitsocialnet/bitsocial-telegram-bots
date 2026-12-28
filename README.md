@@ -8,6 +8,8 @@ Telegram feed bots for [Bitsocial](https://github.com/bitsocialnet) clients. Eac
 
 Monitors all [5chan](https://github.com/bitsocialnet/5chan) directories (boards) from [`5chan-directories.json`](https://github.com/bitsocialnet/lists/blob/master/5chan-directories.json) and posts new content to Telegram. Each post includes buttons to view it on 5chan and Seedit.
 
+The bot converts Markdown in post bodies into Telegram formatting. For Imgur it sends the original link with previews off so readers can open it directly without Telegram's region-dependent preview.
+
 ### Seedit Feed *(planned)*
 
 Will monitor [Seedit](https://github.com/bitsocialnet/seedit) communities and post new content to Telegram.

@@ -191,6 +191,35 @@ describe('sendMediaToChat', () => {
   const caption = 'Test caption';
   const replyMarkup = { inline_keyboard: [[{ text: 'View', url: 'https://test.app' }]] };
 
+  test.each(['https://i.imgur.com/Image.jpg?x=1&y=2', 'https://imgur.com/a/AlbumId', 'https://www.imgur.com/gallery/Abc'])(
+    'sends a direct link without a blocked Telegram preview for %s',
+    async (url) => {
+      const bot = makeMockBot();
+      await sendMediaToChat(bot, 'chat1', url, caption, replyMarkup, false, 'image');
+      expect(bot.telegram.sendPhoto).not.toHaveBeenCalled();
+      expect(bot.telegram.sendMessage).toHaveBeenCalledWith('chat1', expect.stringContaining(url.replace('&', '&amp;')), {
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+        link_preview_options: { is_disabled: true },
+      });
+    },
+  );
+
+  test('preserves Imgur spoilers and lets the delivery queue handle chat failures', async () => {
+    const bot = makeMockBot();
+    bot.telegram.sendMessage.mockRejectedValueOnce(new Error('429'));
+    await expect(sendMediaToChat(bot, 'chat1', 'https://i.imgur.com/X.mp4', caption, replyMarkup, true, 'video')).rejects.toThrow('429');
+    expect(bot.telegram.sendMessage).toHaveBeenCalledTimes(1);
+    expect(bot.telegram.sendMessage.mock.calls[0][1]).toContain('<tg-spoiler>');
+    expect(bot.telegram.sendVideo).not.toHaveBeenCalled();
+  });
+
+  test('does not treat a lookalike domain as Imgur', async () => {
+    const bot = makeMockBot();
+    await sendMediaToChat(bot, 'chat1', 'https://notimgur.com/pic.jpg', caption, replyMarkup, false, 'image');
+    expect(bot.telegram.sendPhoto).toHaveBeenCalled();
+  });
+
   test('sends photo for image type', async () => {
     const bot = makeMockBot();
     await sendMediaToChat(bot, 'chat1', 'https://img.com/pic.jpg', caption, replyMarkup, false, 'image');
@@ -502,6 +531,25 @@ describe('startFeedBot cycles', () => {
     await runCycles(bot, 3);
 
     expect(sendsTo(bot, CHAT)).toBe(1);
+  });
+
+  test('formats Markdown safely in both standalone messages and media captions', async () => {
+    const content = '**Strong** *italic* ~~old~~ `code` [read](https://bitsocial.net/path?a=1&b=2) <script> text';
+    serveCommunity([makePost('QmText', { content }), makePost('QmMedia', { content, link: 'https://example.com/image.jpg' })]);
+    const bot = makeMockBot();
+    await runCycles(bot, 1);
+    for (const html of [bot.telegram.sendMessage.mock.calls[0][1], bot.telegram.sendPhoto.mock.calls[0][2].caption]) {
+      expect(html).toContain('<b>Strong</b> <i>italic</i> <s>old</s> <code>code</code>');
+      expect(html).toContain('<a href="https://bitsocial.net/path?a=1&amp;b=2">read</a>');
+      expect(html).toContain('&lt;script&gt; text');
+    }
+  });
+
+  test.each(['[image](https://i.imgur.com/abc.jpg)', '<spoiler>https://example.com/image.jpg</spoiler>'])('disables previews for %s in the body', async (content) => {
+    serveCommunity([makePost('QmText', { content })]);
+    const bot = makeMockBot();
+    await runCycles(bot, 1);
+    expect(bot.telegram.sendMessage.mock.calls[0][2].link_preview_options).toEqual({ is_disabled: true });
   });
 
   test('skips posts older than 2 days and deleted posts without subscribing to comment updates', async () => {

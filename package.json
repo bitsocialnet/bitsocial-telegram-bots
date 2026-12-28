@@ -17,6 +17,7 @@
     "dependencies": {
         "@pkcprotocol/pkc-js": "0.0.194",
         "dotenv": "17.4.2",
+        "marked": "18.4.4",
         "node-fetch": "3.3.2",
         "p-queue": "9.3.1",
         "telegraf": "4.16.3",

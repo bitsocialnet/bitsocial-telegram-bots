@@ -73,26 +73,20 @@ export function isEmbeddablePlatform(parsedUrl: URL): boolean {
 }
 
 export function escapeHtml(text: string): string {
-  return text
-    .replace(/<spoiler>(.*?)<\/spoiler>/g, '||$1||')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function truncatePost(title: string, content: string, maxLength: number): { title: string; content: string } {
-  if (title.length + content.length <= maxLength) return { title, content };
+export function clipText(value: string, limit: number): string {
+  if (limit <= 0) return '';
+  if (value.length <= limit) return value;
+  return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
 
-  if (title.length > maxLength) {
-    return {
-      title: title.substring(0, maxLength - 3) + '...',
-      content: content.substring(0, maxLength) + '...',
-    };
+export function isImgurUrl(url: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(url);
+    return (protocol === 'https:' || protocol === 'http:') && (hostname === 'imgur.com' || hostname.endsWith('.imgur.com'));
+  } catch {
+    return false;
   }
-
-  const remaining = maxLength - title.length;
-  return {
-    title,
-    content: content.substring(0, remaining - 3) + '...',
-  };
 }
