@@ -55,12 +55,12 @@ let handlers: Map<string, (...args: any[]) => unknown>;
 let exitSpy: ReturnType<typeof vi.spyOn>;
 
 function serveCommunityWithPost(cid: string) {
-  mocks.fetch.mockResolvedValue({
+  mocks.fetch.mockImplementation(async (url: string) => ({
     ok: true,
-    json: async () => ({ directories: [{ communityAddress: 'board.eth', directoryCode: 'b', features: { safeForWork: true } }] }),
-  });
+    json: async () => (url.endsWith('-defaults.json') ? { directories: { g: { features: { safeForWork: true } } } } : { boards: [{ address: 'board.bso' }] }),
+  }));
   mocks.pkcInstance.getCommunity.mockResolvedValue({
-    address: 'board.eth',
+    address: 'board.bso',
     posts: { pages: { hot: { comments: [{ cid, title: 'Title', content: 'Body', timestamp: Math.floor(Date.now() / 1000), author: { address: '12D3KooWAuthor' } }] } } },
   });
   mocks.pkcInstance.createComment.mockImplementation(async () => ({
